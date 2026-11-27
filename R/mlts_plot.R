@@ -60,7 +60,7 @@
 #' # inspect model summary
 #' mlts_plot(fit, type = "fe", what = "Fixed effect")
 #' }
-mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int"), bpe = c("median", "mean"),
+mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int", "cl_int"), bpe = c("median", "mean"),
                       what = c("all", "Fixed effect", "Random effect SD", "RE correlation",
                                "Outcome prediction", "RE prediction", "Item intercepts",
                                "Loading", "Measurement Error SD"),
@@ -144,6 +144,7 @@ mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int"), bpe = c("media
     }
   }
 
+  # TODO: monitor_person_pars has to be set to TRUE, add a warning!
   if(type == "re"){ # random effect estimates
     if(is.null(nrow(fit$person.pars.summary))){
       stop("No individual (random) parameter results available. Model needs to be refitted with monitor.person.pars = TRUE in VARfit().")
@@ -374,11 +375,102 @@ mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int"), bpe = c("media
     # tmp$CI2.5 <- c(fit_SDupT_2.5,fit_mean_2.5,fit_SDdownT_2.5)
     # tmp$CI97.5 <- c(fit_SDupT_97.5,fit_mean_97.5,fit_SDdownT_97.5)
 
+  }
 
 
+  # Attention:
+  # 1. Cross-level interactions currently always use posterior means,
+  # 2. regardless of the argument bpe
+  # 3. Groups are currently not supported
+  # 4. calcualtions are currently only correct for center_covs = TRUE
+  if (type == "cl_int"){
+    ts <- dimnames(fit$standata$y)[[1]]
+    infos <- mlts_model_eval(fit$model)
+    cl_effects <- infos$RE.PREDS[grepl("^phi\\(", infos$RE.PREDS$re_as_dv), ,
+                                drop = FALSE]
 
+    # check wether interactions are involved
+    if (nrow(cl_effects) == 0){
+      stop("Model does not contain cross level interaction effects.")
+    }
 
+    # extract relevant parameters 
+    coeff <- rownames(cl_effects)
+    gammas <- cl_effects$re_as_dv
 
+    coeff_results <- fit$pop.pars.summary[match(coeff,
+                          fit$pop.pars.summary$Param), , drop = FALSE]
+    cl_coeff <- data.frame(coefficient = cl_effects$re_as_dv, moderator = cl_effects$re_preds, coeff_mean = coeff_results$mean, coeff_sd = coeff_results$sd)
+    gammas_results <- fit$pop.pars.summary[match(gammas,
+                          fit$pop.pars.summary$Param), , drop = FALSE]
+    cl_gammas <- data.frame(Intercepts = cl_effects$re_as_dv, gamma_mean = gammas_results$mean, gamma_sd = gammas_results$sd )
+
+    # create combined dataframe
+    cl_parameters <- cbind(cl_gammas, cl_coeff)
+    cl_parameters$Intercepts <- NULL
+    cl_parameters <- cl_parameters[, c("coefficient", "moderator", "gamma_mean", "gamma_sd", "coeff_mean", "coeff_sd")]
+
+    # calculate sd from within person centered values
+    ts_sd <- sapply(ts, function(y){
+      data <- fit$data[[y]]
+      data <- data - ave(data, fit$data$num_id, FUN = function(x) mean(x, na.rm = TRUE))
+      return(sd(data, na.rm = TRUE))
+    })
+
+    covariates <- unique(cl_parameters$moderator)
+    covariates_sd <- sapply(covariates, function(y){
+      data <- fit$data[[y]][!duplicated(fit$data$num_id)]
+      return(sd(data, na.rm = TRUE))
+    })
+
+    # create plotting data
+    plot_dfs <- vector("list", length = nrow(cl_parameters))
+
+    for (i in seq_len(nrow(cl_parameters))){
+      coefficient <- cl_parameters$coefficient[i]
+      indices <- sub(".*_", "", coefficient)
+      predictor_index <- as.integer(substr(indices, 2, 2))
+      predictor <- ts[predictor_index]
+
+      x_values <- seq(from = (- 2*ts_sd[predictor_index]), to = 2*ts_sd[predictor_index], length.out = 100)
+      y_values <- rep(NA_real_, 500)
+      w <- cl_parameters$moderator[i]
+      w_sd <- covariates_sd[w]
+      w_value <- 0 - 2 * w_sd
+      group <- rep(NA_character_, 500)
+
+      for (j in seq_len(5)){
+        y_values[((j - 1) * 100 + 1) : (j * 100)] <- (cl_parameters$coeff_mean[i] * w_value + cl_parameters$gamma_mean[i]) * x_values
+        group[((j - 1) * 100 + 1):(j * 100)] <- c("-2 SD", "-1 SD", "0", "+1 SD", "+2 SD")[j]
+        w_value = w_value + w_sd
+      }
+      x_values <- rep(x_values, times = 5)
+
+      plot_dfs[[i]] <- data.frame(x = x_values, y = y_values, group = group)
+      names(plot_dfs)[i] <- paste(cl_parameters$coefficient[i], cl_parameters$moderator[i])
+
+    }
+
+    # create plot
+    p_list <- list()
+    for (pl in seq_along(plot_dfs)){
+      coefficient <- cl_parameters$coefficient[pl]
+      indices <- sub(".*_", "", coefficient)
+      predictor_index <- as.integer(substr(indices, 2, 2))
+      predictor <- ts[predictor_index]
+      dv <- ts[as.integer(substr(indices, 1, 1))]
+      x_lab <- paste0(predictor, "(t-1)", " - Within - Person Deviation")
+      y_lab <- paste0("Predicted ", dv, "(t)", " - Within - Person Deviation")
+      plot_dfs[[pl]]$group <- factor(plot_dfs[[pl]]$group,
+      levels = c("-2 SD", "-1 SD", "0", "+1 SD", "+2 SD"))
+
+      p_list[[pl]] <- ggplot2::ggplot(plot_dfs[[pl]],
+      ggplot2::aes(x = x, y = y, color = group)) + ggplot2::geom_line() +
+      ggplot2::labs(x = x_lab, y = y_lab, color = cl_parameters$moderator[pl],
+      title = (paste(coefficient, "x", cl_parameters$moderator[pl])))
+    }
+
+    P <- cowplot::plot_grid(plotlist = p_list, align = "hv")
   }
 
 
