@@ -1,3 +1,4 @@
+
 #' Plot results of mlts
 #'
 #' @param fit An object of class `mlts.fit`
@@ -12,6 +13,12 @@
 #'                  Combined plot depicting the distribution of individual parameter
 #'                  estimates (posterior summary statistics as provided by `bpe`), as
 #'                  well as bivariate scatter plots.
+#'             type = "cl_int"
+#'                  Plot cross-level interactions between time-invariant covariates
+#'                  and dynamic autoregressive or cross-lagged effects.
+#'                  Five lines represent moderator values at the mean, +/- 1 SD,
+#'                  and +/- 2 SD. For multigroup models, group-specific plots
+#'                  are displayed with common axis scales for each interaction.
 #' @param what Character. For `type = "fe"`, indicate which parameters should be
 #' included in the plot by setting `what` to "all" (the default), or one (or multiple)
 #' of "Fixed effect", "Random effect SD", "RE correlation", "Outcome prediction", "RE prediction",
@@ -38,6 +45,22 @@
 #' can be specified.
 #' @param labels_as_expressions logical. Should parameter names on plot labels be printed
 #' as mathematical expressions? Defaults to `FALSE`. Still experimental.
+#' @param ts_in Character. Name of the time-series variable for univariate models
+#' (`q = 1`) when using `type = "cl_int"`. Required if the time-series name
+#' cannot be retrieved from `fit$standata$y`. Defaults to `NULL`.
+#' @details
+#' For `type = "cl_int"`, plots are based on posterior means of the
+#' population-level intercepts and cross-level regression coefficients,
+#' regardless of the `bpe` argument.
+#'
+#' The lagged predictor is displayed over a range of +/- 2 pooled
+#' within-person standard deviations. Moderator values are calculated
+#' separately for each group using the covariate values supplied to Stan.
+#' Other dynamic predictors and other moderators are held at zero,
+#' and person-specific random deviations are excluded.
+#'
+#' The current implementation assumes first-order dynamic effects and
+#' single-digit time-series indices. Credible intervals are not displayed.
 #' @return Returns a `ggplot`-object .
 #'
 #' @export
@@ -64,7 +87,7 @@ mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int", "cl_int"), bpe 
                       what = c("all", "Fixed effect", "Random effect SD", "RE correlation",
                                "Outcome prediction", "RE prediction", "Item intercepts",
                                "Loading", "Measurement Error SD"),
-                      sort_est = NULL, xlab = NULL, ylab = NULL,
+                      sort_est = NULL, xlab = NULL, ylab = NULL, ts_in = NULL,
                       facet_ncol = 1, dot_size = 1, dot_color = "black", dot_shape = 1,
                       errorbar_color = "black", errorbar_width = 0.3,
                       add_true = FALSE, true_color = "red", true_shape = 22, true_size = 1,
@@ -380,11 +403,21 @@ mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int", "cl_int"), bpe 
 
   # Attention:
   # 1. Cross-level interactions currently always use posterior means,
-  # 2. regardless of the argument bpe
-  # 3. Groups are currently not supported
-  # 4. calcualtions are currently only correct for center_covs = TRUE
+  #    regardless of the argument bpe
   if (type == "cl_int"){
     ts <- dimnames(fit$standata$y)[[1]]
+
+    if (is.null(ts)){
+      if (is.null(ts_in)){
+        stop("For models with q = 1 the parameter ts_in is necessary.")
+      } else {
+        ts <- ts_in
+        if(!(ts %in% names(fit$data))){
+          stop("Variable specified in 'ts_in' could not be found in fit$data")
+        }
+      }
+    }
+
     infos <- mlts_model_eval(fit$model)
     cl_effects <- infos$RE.PREDS[grepl("^phi\\(", infos$RE.PREDS$re_as_dv), ,
                                 drop = FALSE]
@@ -394,87 +427,119 @@ mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int", "cl_int"), bpe 
       stop("Model does not contain cross level interaction effects.")
     }
 
-    # extract relevant parameters 
+    # extract relevant parameters
     coeff <- rownames(cl_effects)
-    gammas <- cl_effects$re_as_dv
+    gamma <- cl_effects$re_as_dv
+    G <- fit$standata$G
+    coeff_results <- vector("list", length = G)
+    gamma_results <- vector("list", length = G)
+    cl_parameters <- vector("list", length = G)
 
-    coeff_results <- fit$pop.pars.summary[match(coeff,
-                          fit$pop.pars.summary$Param), , drop = FALSE]
-    cl_coeff <- data.frame(coefficient = cl_effects$re_as_dv, moderator = cl_effects$re_preds, coeff_mean = coeff_results$mean, coeff_sd = coeff_results$sd)
-    gammas_results <- fit$pop.pars.summary[match(gammas,
-                          fit$pop.pars.summary$Param), , drop = FALSE]
-    cl_gammas <- data.frame(Intercepts = cl_effects$re_as_dv, gamma_mean = gammas_results$mean, gamma_sd = gammas_results$sd )
+    for (g in seq_len(G)){
+      group_data <- fit$pop.pars.summary[fit$pop.pars.summary$group == g,
+                                        , drop = FALSE]
+      coeff_results[[g]] <- group_data[match(coeff, group_data$Param), , drop = FALSE]
+      gamma_results[[g]] <- group_data[match(gamma, group_data$Param), , drop = FALSE]
 
-    # create combined dataframe
-    cl_parameters <- cbind(cl_gammas, cl_coeff)
-    cl_parameters$Intercepts <- NULL
-    cl_parameters <- cl_parameters[, c("coefficient", "moderator", "gamma_mean", "gamma_sd", "coeff_mean", "coeff_sd")]
+      df_temp_coeff <- data.frame(coefficient = cl_effects$re_as_dv,
+                            moderator = cl_effects$re_preds,
+                            coeff_mean = coeff_results[[g]]$mean,
+                            coeff_sd = coeff_results[[g]]$sd)
+      df_temp_gamma <- data.frame(Intercepts = cl_effects$re_as_dv,
+                                  gamma_mean = gamma_results[[g]]$mean,
+                                  gamma_sd = gamma_results[[g]]$sd)
+      cl_parameters[[g]] <- cbind(df_temp_coeff, df_temp_gamma)
+      cl_parameters[[g]]$Intercepts <- NULL
+      cl_parameters[[g]] <- cl_parameters[[g]][, c("coefficient", "moderator",
+                                                "gamma_mean", "gamma_sd",
+                                                "coeff_mean", "coeff_sd")]
+    }
 
-    # calculate sd from within person centered values
+    # calculate sd from within person centered values --> not group specific
     ts_sd <- sapply(ts, function(y){
       data <- fit$data[[y]]
       data <- data - ave(data, fit$data$num_id, FUN = function(x) mean(x, na.rm = TRUE))
       return(sd(data, na.rm = TRUE))
     })
 
-    covariates <- unique(cl_parameters$moderator)
-    covariates_sd <- sapply(covariates, function(y){
-      data <- fit$data[[y]][!duplicated(fit$data$num_id)]
-      return(sd(data, na.rm = TRUE))
-    })
-
     # create plotting data
-    plot_dfs <- vector("list", length = nrow(cl_parameters))
+    group_lists <- vector("list", length = G)
 
-    for (i in seq_len(nrow(cl_parameters))){
-      coefficient <- cl_parameters$coefficient[i]
-      indices <- sub(".*_", "", coefficient)
-      predictor_index <- as.integer(substr(indices, 2, 2))
-      predictor <- ts[predictor_index]
+    for (g in seq_len(G)){
+      plot_dfs <- vector("list", length = nrow(cl_parameters[[g]]))
+      w_data <- fit$standata$W[fit$standata$g_id == g, , drop = FALSE]
+      for (i in seq_len(nrow(cl_parameters[[g]]))){
+        coefficient <- cl_parameters[[g]]$coefficient[i]
+        indices <- sub(".*_", "", coefficient)
+        predictor_index <- as.integer(substr(indices, 2, 2))
+        predictor <- ts[predictor_index]
 
-      x_values <- seq(from = (- 2*ts_sd[predictor_index]), to = 2*ts_sd[predictor_index], length.out = 100)
-      y_values <- rep(NA_real_, 500)
-      w <- cl_parameters$moderator[i]
-      w_sd <- covariates_sd[w]
-      w_value <- 0 - 2 * w_sd
-      group <- rep(NA_character_, 500)
+        # range of x values not group specific for better comparison
+        x_values <- seq(from = (- 2*ts_sd[predictor_index]), to = 2*ts_sd[predictor_index], length.out = 100)
+        y_values <- rep(NA_real_, 500)
+        w_index <- cl_effects$pred_no[i] + 1
+        w_sd <- stats::sd(w_data[, w_index])
+        w_value <- mean(w_data[, w_index]) - 2 * w_sd
+        moderator_level <- rep(NA_character_, 500)
 
-      for (j in seq_len(5)){
-        y_values[((j - 1) * 100 + 1) : (j * 100)] <- (cl_parameters$coeff_mean[i] * w_value + cl_parameters$gamma_mean[i]) * x_values
-        group[((j - 1) * 100 + 1):(j * 100)] <- c("-2 SD", "-1 SD", "0", "+1 SD", "+2 SD")[j]
-        w_value = w_value + w_sd
+        for (j in seq_len(5)){
+          y_values[((j - 1) * 100 + 1) : (j * 100)] <-
+          (cl_parameters[[g]]$coeff_mean[i] * w_value +
+          cl_parameters[[g]]$gamma_mean[i]) * x_values
+
+          moderator_level[((j - 1) * 100 + 1):(j * 100)] <- c("-2 SD", "-1 SD", "mean", "+1 SD", "+2 SD")[j]
+          w_value = w_value + w_sd
+        }
+        x_values <- rep(x_values, times = 5)
+        plot_dfs[[i]] <- data.frame(x = x_values, y = y_values, group = moderator_level)
+        names(plot_dfs)[i] <- paste(cl_parameters[[g]]$coefficient[i], cl_parameters[[g]]$moderator[i])
       }
-      x_values <- rep(x_values, times = 5)
-
-      plot_dfs[[i]] <- data.frame(x = x_values, y = y_values, group = group)
-      names(plot_dfs)[i] <- paste(cl_parameters$coefficient[i], cl_parameters$moderator[i])
-
+      group_lists[[g]] <- plot_dfs
     }
 
-    # create plot
-    p_list <- list()
-    for (pl in seq_along(plot_dfs)){
-      coefficient <- cl_parameters$coefficient[pl]
-      indices <- sub(".*_", "", coefficient)
-      predictor_index <- as.integer(substr(indices, 2, 2))
-      predictor <- ts[predictor_index]
-      dv <- ts[as.integer(substr(indices, 1, 1))]
-      x_lab <- paste0(predictor, "(t-1)", " - Within - Person Deviation")
-      y_lab <- paste0("Predicted ", dv, "(t)", " - Within - Person Deviation")
-      plot_dfs[[pl]]$group <- factor(plot_dfs[[pl]]$group,
-      levels = c("-2 SD", "-1 SD", "0", "+1 SD", "+2 SD"))
+    y_ranges <- vector("list", length(group_lists[[1]]))
+    for (pl in seq_along(group_lists[[1]])){
+      y_values <- c()
+      for (g in seq_len(G)){
+        y_values <- c(y_values, group_lists[[g]][[pl]]$y)
+      }
 
-      p_list[[pl]] <- ggplot2::ggplot(plot_dfs[[pl]],
-      ggplot2::aes(x = x, y = y, color = group)) + ggplot2::geom_line() +
-      ggplot2::labs(x = x_lab, y = y_lab, color = cl_parameters$moderator[pl],
-      title = (paste(coefficient, "x", cl_parameters$moderator[pl])))
+      y_ranges[[pl]] <- range(y_values, na.rm = TRUE)
     }
 
-    P <- cowplot::plot_grid(plotlist = p_list, align = "hv")
+
+    group_plots <- vector("list", length = G)
+    for (g in seq_len(G)){
+      p_list <- list()
+      for (pl in seq_along(group_lists[[g]])){
+        coefficient <- cl_parameters[[g]]$coefficient[pl]
+        indices <- sub(".*_", "", coefficient)
+        predictor_index <- as.integer(substr(indices, 2, 2))
+        predictor <- ts[predictor_index]
+        dv <- ts[as.integer(substr(indices, 1, 1))]
+        x_lab <- paste0(predictor, "(t-1)", " - Within - Person Deviation")
+        y_lab <- paste0("Predicted ", dv, "(t)", " - Within - Person Deviation")
+        group_lists[[g]][[pl]]$group <- factor(group_lists[[g]][[pl]]$group, 
+        levels = c("-2 SD", "-1 SD", "mean", "+1 SD", "+2 SD"))
+
+        p_list[[pl]] <- ggplot2::ggplot(group_lists[[g]][[pl]],
+        ggplot2::aes(x = x, y = y, color = group)) + ggplot2::geom_line() +
+        ggplot2::labs(x = x_lab, y = y_lab, color = cl_parameters[[g]]$moderator[pl],
+        title = paste("Group", g, coefficient, "x", cl_parameters[[g]]$moderator[pl])) +
+        ggplot2::coord_cartesian(ylim = y_ranges[[pl]])
+      }
+      group_plots[[g]] <- p_list
+    }
+
+    ordered_plots <- list()
+    for (pl in seq_along(group_lists[[1]])){
+      for (g in seq_len(G)){
+        ordered_plots[[length(ordered_plots) + 1]] <- group_plots[[g]][[pl]]
+      }
+    }
+
+    P <- cowplot::plot_grid(plotlist = ordered_plots, align = "hv", ncol = G)
   }
-
-
-
   return(P)
 
 }
