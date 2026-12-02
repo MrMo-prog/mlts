@@ -74,16 +74,16 @@ fit <- mlts_fit(
 #> 
 #> SAMPLING FOR MODEL 'VAR_manifestCovsFix' NOW (CHAIN 1).
 #> Chain 1: 
-#> Chain 1: Gradient evaluation took 0.001362 seconds
-#> Chain 1: 1000 transitions using 10 leapfrog steps per transition would take 13.62 seconds.
+#> Chain 1: Gradient evaluation took 0.001296 seconds
+#> Chain 1: 1000 transitions using 10 leapfrog steps per transition would take 12.96 seconds.
 #> Chain 1: Adjust your expectations accordingly!
 #> Chain 1: 
 #> Chain 1: 
 #> 
 #> SAMPLING FOR MODEL 'VAR_manifestCovsFix' NOW (CHAIN 2).
 #> Chain 2: 
-#> Chain 2: Gradient evaluation took 0.001325 seconds
-#> Chain 2: 1000 transitions using 10 leapfrog steps per transition would take 13.25 seconds.
+#> Chain 2: Gradient evaluation took 0.001019 seconds
+#> Chain 2: 1000 transitions using 10 leapfrog steps per transition would take 10.19 seconds.
 #> Chain 2: Adjust your expectations accordingly!
 #> Chain 2: 
 #> Chain 2: 
@@ -104,9 +104,9 @@ fit <- mlts_fit(
 #> Chain 2: Iteration: 450 / 500 [ 90%]  (Sampling)
 #> Chain 2: Iteration: 500 / 500 [100%]  (Sampling)
 #> Chain 2: 
-#> Chain 2:  Elapsed Time: 13.345 seconds (Warm-up)
-#> Chain 2:                4.512 seconds (Sampling)
-#> Chain 2:                17.857 seconds (Total)
+#> Chain 2:  Elapsed Time: 9.994 seconds (Warm-up)
+#> Chain 2:                3.459 seconds (Sampling)
+#> Chain 2:                13.453 seconds (Total)
 #> Chain 2: 
 #> Chain 1: Iteration: 200 / 500 [ 40%]  (Warmup)
 #> Chain 1: Iteration: 250 / 500 [ 50%]  (Warmup)
@@ -117,9 +117,9 @@ fit <- mlts_fit(
 #> Chain 1: Iteration: 450 / 500 [ 90%]  (Sampling)
 #> Chain 1: Iteration: 500 / 500 [100%]  (Sampling)
 #> Chain 1: 
-#> Chain 1:  Elapsed Time: 34.293 seconds (Warm-up)
-#> Chain 1:                52.357 seconds (Sampling)
-#> Chain 1:                86.65 seconds (Total)
+#> Chain 1:  Elapsed Time: 25.702 seconds (Warm-up)
+#> Chain 1:                39.673 seconds (Sampling)
+#> Chain 1:                65.375 seconds (Total)
 #> Chain 1: 
 #> Warning: There were 146 divergent transitions after warmup. See
 #> https://mc-stan.org/misc/warnings.html#divergent-transitions-after-warmup

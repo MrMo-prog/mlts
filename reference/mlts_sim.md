@@ -189,9 +189,9 @@ head(fit$pop.pars.summary)
 #> : 450 / 500 [ 90%]  (Sampling)
 #> Chain 1: Iteration: 500 / 500 [100%]  (Sampling)
 #> Chain 1: 
-#> Chain 1:  Elapsed Time: 13.664 seconds (Warm-up)
-#> Chain 1:                7.564 seconds (Sampling)
-#> Chain 1:                21.228 seconds (Total)
+#> Chain 1:  Elapsed Time: 10.532 seconds (Warm-up)
+#> Chain 1:                5.72 seconds (Sampling)
+#> Chain 1:                16.252 seconds (Total)
 #> Chain 1: 
 # }
 ```
