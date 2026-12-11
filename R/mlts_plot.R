@@ -400,10 +400,8 @@ mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int", "cl_int"), bpe 
 
   }
 
-
-  # Attention:
-  # 1. Cross-level interactions currently always use posterior means,
-  #    regardless of the argument bpe
+  # TODO option einbauen, dass das nacheinander geht mit den plots
+  # TODO johnson neyman plot von den CL interaction --> nur für within person interactions
   if (type == "cl_int"){
     ts <- dimnames(fit$standata$y)[[1]]
 
@@ -413,7 +411,7 @@ mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int", "cl_int"), bpe 
       } else {
         ts <- ts_in
         if(!(ts %in% names(fit$data))){
-          stop("Variable specified in 'ts_in' could not be found in fit$data")
+          stop("Variable name specified in 'ts_in' could not be found in fit$data")
         }
       }
     }
@@ -427,33 +425,19 @@ mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int", "cl_int"), bpe 
       stop("Model does not contain cross level interaction effects.")
     }
 
-    # extract relevant parameters
+    G <- fit$standata$G
+    draws <- as.matrix(fit$stanfit, pars = c("gammas", "b_re_pred"))
+
+
     coeff <- rownames(cl_effects)
     gamma <- cl_effects$re_as_dv
-    G <- fit$standata$G
-    coeff_results <- vector("list", length = G)
-    gamma_results <- vector("list", length = G)
-    cl_parameters <- vector("list", length = G)
-
-    for (g in seq_len(G)){
-      group_data <- fit$pop.pars.summary[fit$pop.pars.summary$group == g,
-                                        , drop = FALSE]
-      coeff_results[[g]] <- group_data[match(coeff, group_data$Param), , drop = FALSE]
-      gamma_results[[g]] <- group_data[match(gamma, group_data$Param), , drop = FALSE]
-
-      df_temp_coeff <- data.frame(coefficient = cl_effects$re_as_dv,
-                            moderator = cl_effects$re_preds,
-                            coeff_mean = coeff_results[[g]]$mean,
-                            coeff_sd = coeff_results[[g]]$sd)
-      df_temp_gamma <- data.frame(Intercepts = cl_effects$re_as_dv,
-                                  gamma_mean = gamma_results[[g]]$mean,
-                                  gamma_sd = gamma_results[[g]]$sd)
-      cl_parameters[[g]] <- cbind(df_temp_coeff, df_temp_gamma)
-      cl_parameters[[g]]$Intercepts <- NULL
-      cl_parameters[[g]] <- cl_parameters[[g]][, c("coefficient", "moderator",
-                                                "gamma_mean", "gamma_sd",
-                                                "coeff_mean", "coeff_sd")]
-    }
+    coeff_g <- vector("list", length = G)
+    gamma_g <- vector("list", length = G)
+    coeff_draws <- vector("list", length = G)
+    gamma_draws <- vector("list", length = G)
+    slopes <- vector("list", length = G)
+    slope_summary <- vector("list", length = G)
+    plot_data <- vector("list", length = G)
 
     # calculate sd from within person centered values --> not group specific
     ts_sd <- sapply(ts, function(y){
@@ -462,77 +446,109 @@ mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int", "cl_int"), bpe 
       return(sd(data, na.rm = TRUE))
     })
 
-    # create plotting data
-    group_lists <- vector("list", length = G)
-
     for (g in seq_len(G)){
-      plot_dfs <- vector("list", length = nrow(cl_parameters[[g]]))
       w_data <- fit$standata$W[fit$standata$g_id == g, , drop = FALSE]
-      for (i in seq_len(nrow(cl_parameters[[g]]))){
-        coefficient <- cl_parameters[[g]]$coefficient[i]
+      group_data <- fit$pop.pars.summary[fit$pop.pars.summary$group == g,
+                                            , drop = FALSE]
+      coeff_g[[g]] <- group_data[match(coeff, group_data$Param), , drop = FALSE]$Param_stan
+      gamma_g[[g]] <- group_data[match(gamma, group_data$Param), , drop = FALSE]$Param_stan
+      coeff_draws[[g]] <- draws[, coeff_g[[g]], drop = FALSE]
+      gamma_draws[[g]] <- draws[, gamma_g[[g]], drop = FALSE]
+      slopes[[g]] <- vector("list", length = ncol(coeff_draws[[g]]))
+      slope_summary[[g]] <- vector("list", length = ncol(coeff_draws[[g]]))
+      plot_data[[g]] <- vector("list", length = ncol(coeff_draws[[g]]))
+
+      for (i in seq_len(ncol(coeff_draws[[g]]))){
+        coefficient <- cl_effects$re_as_dv[i]
         indices <- sub(".*_", "", coefficient)
         predictor_index <- as.integer(substr(indices, 2, 2))
         predictor <- ts[predictor_index]
 
         # range of x values not group specific for better comparison
         x_values <- seq(from = (- 2*ts_sd[predictor_index]), to = 2*ts_sd[predictor_index], length.out = 100)
-        y_values <- rep(NA_real_, 500)
+
         w_index <- cl_effects$pred_no[i] + 1
         w_sd <- stats::sd(w_data[, w_index])
-        w_value <- mean(w_data[, w_index]) - 2 * w_sd
-        moderator_level <- rep(NA_character_, 500)
+        w_values <- mean(w_data[, w_index]) + c(-2, -1, 0, 1, 2) * w_sd
+        level <- c("-2 SD", "-1 SD", "mean", "+1 SD", "+2 SD")
 
-        for (j in seq_len(5)){
-          y_values[((j - 1) * 100 + 1) : (j * 100)] <-
-          (cl_parameters[[g]]$coeff_mean[i] * w_value +
-          cl_parameters[[g]]$gamma_mean[i]) * x_values
+        slopes[[g]][[i]] <- gamma_draws[[g]][, i] + outer(coeff_draws[[g]][, i], w_values)
 
-          moderator_level[((j - 1) * 100 + 1):(j * 100)] <- c("-2 SD", "-1 SD", "mean", "+1 SD", "+2 SD")[j]
-          w_value = w_value + w_sd
-        }
-        x_values <- rep(x_values, times = 5)
-        plot_dfs[[i]] <- data.frame(x = x_values, y = y_values, group = moderator_level)
-        names(plot_dfs)[i] <- paste(cl_parameters[[g]]$coefficient[i], cl_parameters[[g]]$moderator[i])
+        estimate <- apply(slopes[[g]][[i]], 2, bpe)
+        w <- w_values
+        q_pw <- apply(slopes[[g]][[i]], 2, quantile, probs = c(0.025, 0.975))
+        lower <- q_pw[1, ]
+        upper <- q_pw[2, ]
+        moderator <- cl_effects$re_preds[i]
+        slope_summary[[g]][[i]] <- data.frame(moderator = moderator,
+                                              coefficient = coefficient,
+                                              group = g,
+                                              level = level,
+                                              estimate = estimate,
+                                              w = w,
+                                              lower = lower,
+                                              upper = upper)
+        y_values <- outer(x_values, slope_summary[[g]][[i]]$estimate)
+        low_temp <- outer(x_values, slope_summary[[g]][[i]]$lower)
+        up_temp <- outer(x_values, slope_summary[[g]][[i]]$upper)
+        low_values <- pmin(low_temp, up_temp)
+        up_values <- pmax(up_temp, low_temp)
+
+        plot_data[[g]][[i]] <- data.frame(moderator = moderator,
+                                          coefficient = coefficient,
+                                          group = g,
+                                          level = rep(level, each = 100),
+                                          x = as.vector(x_values),
+                                          y = as.vector(y_values),
+                                          lower = as.vector(low_values),
+                                          upper = as.vector(up_values))
       }
-      group_lists[[g]] <- plot_dfs
     }
 
-    y_ranges <- vector("list", length(group_lists[[1]]))
-    for (pl in seq_along(group_lists[[1]])){
+    y_ranges <- vector("list", length(plot_data[[1]]))
+    for (pl in seq_along(plot_data[[1]])){
       y_values <- c()
       for (g in seq_len(G)){
-        y_values <- c(y_values, group_lists[[g]][[pl]]$y)
+        y_values <- c(y_values, plot_data[[g]][[pl]]$lower, plot_data[[g]][[pl]]$upper)
       }
-
       y_ranges[[pl]] <- range(y_values, na.rm = TRUE)
     }
-
 
     group_plots <- vector("list", length = G)
     for (g in seq_len(G)){
       p_list <- list()
-      for (pl in seq_along(group_lists[[g]])){
-        coefficient <- cl_parameters[[g]]$coefficient[pl]
+      for (pl in seq_along(plot_data[[g]])){
+        coefficient <- cl_effects$re_as_dv[pl]
         indices <- sub(".*_", "", coefficient)
         predictor_index <- as.integer(substr(indices, 2, 2))
         predictor <- ts[predictor_index]
         dv <- ts[as.integer(substr(indices, 1, 1))]
-        x_lab <- paste0(predictor, "(t-1)", " - Within - Person Deviation")
+        lag <- sub("^phi\\((\\d+)\\).*", "\\1", coefficient)
+        x_lab <- paste0(predictor, "(t-", lag, ")", " - Within - Person Deviation")
         y_lab <- paste0("Predicted ", dv, "(t)", " - Within - Person Deviation")
-        group_lists[[g]][[pl]]$group <- factor(group_lists[[g]][[pl]]$group, 
+        plot_data[[g]][[pl]]$level <- factor(plot_data[[g]][[pl]]$level, 
         levels = c("-2 SD", "-1 SD", "mean", "+1 SD", "+2 SD"))
 
-        p_list[[pl]] <- ggplot2::ggplot(group_lists[[g]][[pl]],
-        ggplot2::aes(x = x, y = y, color = group)) + ggplot2::geom_line() +
-        ggplot2::labs(x = x_lab, y = y_lab, color = cl_parameters[[g]]$moderator[pl],
-        title = paste("Group", g, coefficient, "x", cl_parameters[[g]]$moderator[pl])) +
+        if (G == 1){
+          title <- paste(coefficient, "x", cl_effects$re_preds[pl])
+        } else {
+          title <- paste("Group", fit$standata$group_lab[g], ":", coefficient, "x", cl_effects$re_preds[pl])
+        }
+
+        p_list[[pl]] <- ggplot2::ggplot(plot_data[[g]][[pl]],
+        ggplot2::aes(x = .data$x, y = .data$y, color = .data$level)) +
+        ggplot2::geom_ribbon(ggplot2::aes(ymin = .data$lower, ymax = .data$upper, fill = .data$level),
+        alpha = 0.2, colour = NA) + ggplot2::geom_line() +
+        ggplot2::labs(x = x_lab, y = y_lab, color = cl_effects$re_preds[pl], fill = cl_effects$re_preds[pl],
+        title = title) +
         ggplot2::coord_cartesian(ylim = y_ranges[[pl]])
       }
       group_plots[[g]] <- p_list
     }
 
+
     ordered_plots <- list()
-    for (pl in seq_along(group_lists[[1]])){
+    for (pl in seq_along(plot_data[[1]])){
       for (g in seq_len(G)){
         ordered_plots[[length(ordered_plots) + 1]] <- group_plots[[g]][[pl]]
       }
