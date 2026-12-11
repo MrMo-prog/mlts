@@ -87,7 +87,7 @@ mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int", "cl_int"), bpe 
                       what = c("all", "Fixed effect", "Random effect SD", "RE correlation",
                                "Outcome prediction", "RE prediction", "Item intercepts",
                                "Loading", "Measurement Error SD"),
-                      sort_est = NULL, xlab = NULL, ylab = NULL, ts_in = NULL,
+                      combine = TRUE, sort_est = NULL, xlab = NULL, ylab = NULL, ts_in = NULL,
                       facet_ncol = 1, dot_size = 1, dot_color = "black", dot_shape = 1,
                       errorbar_color = "black", errorbar_width = 0.3,
                       add_true = FALSE, true_color = "red", true_shape = 22, true_size = 1,
@@ -554,7 +554,16 @@ mlts_plot <- function(fit, type = c("fe", "re", "re.cor", "int", "cl_int"), bpe 
       }
     }
 
-    P <- cowplot::plot_grid(plotlist = ordered_plots, align = "hv", ncol = G)
+    if (combine) {
+      P <- cowplot::plot_grid(plotlist = ordered_plots, align = "hv", ncol = G)
+    } else {
+      if (interactive()) {
+        old_ask <- grDevices::devAskNewPage(TRUE)
+        on.exit(grDevices::devAskNewPage(old_ask), add = TRUE)
+      }
+      for (p in ordered_plots) print(p)
+      return(invisible(ordered_plots))
+    }
   }
   return(P)
 
